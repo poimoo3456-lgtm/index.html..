@@ -1,0 +1,1561 @@
+<!doctype html>
+<html lang="th" class="h-full">
+ <head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ระบบเช็คชื่อนักเรียน QR Code</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+  <script src="/_sdk/data_sdk.js"></script>
+  <script src="/_sdk/element_sdk.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&amp;display=swap" rel="stylesheet">
+  <style>
+    body { box-sizing: border-box; font-family: 'Prompt', sans-serif; }
+    .glass { background: rgba(255,255,255,0.95); backdrop-filter: blur(10px); }
+    .gradient-bg { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
+    .card-shadow { box-shadow: 0 10px 40px rgba(0,0,0,0.1); }
+    .btn-primary { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
+    .btn-primary:hover { background: linear-gradient(135deg, #5a6fd6 0%, #6a4190 100%); }
+    .status-present { background: #10b981; }
+    .status-late { background: #f59e0b; }
+    .status-absent { background: #ef4444; }
+    .status-sick { background: #8b5cf6; }
+    .status-leave { background: #3b82f6; }
+    .student-card { background: linear-gradient(135deg, #1e3a5f 0%, #2d5a87 100%); }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+    .animate-fade-in { animation: fadeIn 0.5s ease-out forwards; }
+    .tab-active { border-bottom: 3px solid #667eea; color: #667eea; }
+  </style>
+  <style>@view-transition { navigation: auto; }</style>
+ </head>
+ <body class="h-full bg-gray-100">
+  <div id="app" class="h-full overflow-auto"></div>
+  <script>
+    // ============ Global State ============
+    let allData = [];
+    let currentView = 'home';
+    let currentUser = null;
+    let currentSubView = null;
+    let html5QrCode = null;
+    let selectedSubject = null;
+    let isLoading = false;
+
+    const defaultConfig = {
+      app_title: 'ระบบเช็คชื่อนักเรียน',
+      primary_color: '#667eea',
+      secondary_color: '#764ba2',
+      background_color: '#f3f4f6',
+      text_color: '#1f2937',
+      accent_color: '#10b981'
+    };
+
+    let config = { ...defaultConfig };
+
+    // ============ Helper Functions ============
+    function getSchoolSettings() {
+      const settings = allData.find(d => d.type === 'settings');
+      return settings || { school_name: 'โรงเรียนขอ��คุณ', school_logo: '' };
+    }
+
+    function getStudents() {
+      return allData.filter(d => d.type === 'student');
+    }
+
+    function getTeachers() {
+      return allData.filter(d => d.type === 'teacher');
+    }
+
+    function getSubjects() {
+      return allData.filter(d => d.type === 'subject');
+    }
+
+    function getAttendance() {
+      return allData.filter(d => d.type === 'attendance');
+    }
+
+    function generateId() {
+      return Date.now().toString(36) + Math.random().toString(36).substr(2);
+    }
+
+    function formatDate(date) {
+      return new Date(date).toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' });
+    }
+
+    function formatTime(date) {
+      return new Date(date).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function getStatusText(status) {
+      const statusMap = {
+        'present': 'มาเรียน',
+        'late': 'มาสาย',
+        'absent': 'ขาด',
+        'sick': 'ลาป่วย',
+        'leave': 'ลากิจ'
+      };
+      return statusMap[status] || status;
+    }
+
+    function getStatusClass(status) {
+      const classMap = {
+        'present': 'status-present',
+        'late': 'status-late',
+        'absent': 'status-absent',
+        'sick': 'status-sick',
+        'leave': 'status-leave'
+      };
+      return classMap[status] || 'bg-gray-500';
+    }
+
+    // ============ Render Functions ============
+    function render() {
+      const app = document.getElementById('app');
+      const settings = getSchoolSettings();
+
+      switch(currentView) {
+        case 'home':
+          app.innerHTML = renderHome(settings);
+          break;
+        case 'student':
+          app.innerHTML = renderStudentSystem(settings);
+          break;
+        case 'teacher':
+          app.innerHTML = renderTeacherSystem(settings);
+          break;
+        case 'admin':
+          app.innerHTML = renderAdminSystem(settings);
+          break;
+        default:
+          app.innerHTML = renderHome(settings);
+      }
+      attachEventListeners();
+    }
+
+    function renderHome(settings) {
+      return `
+        <div class="min-h-full gradient-bg flex items-center justify-center p-4">
+          <div class="glass rounded-3xl card-shadow p-8 max-w-md w-full animate-fade-in">
+            <div class="text-center mb-8">
+              ${settings.school_logo ? 
+                `<img src="${settings.school_logo}" alt="Logo" class="w-24 h-24 mx-auto mb-4 rounded-full object-cover border-4 border-white shadow-lg" onerror="this.style.display='none'">` :
+                `<div class="w-24 h-24 mx-auto mb-4 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-lg">
+                  <svg class="w-12 h-12 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path>
+                  </svg>
+                </div>`
+              }
+              <h1 class="text-2xl font-bold text-gray-800">${settings.school_name}</h1>
+              <p class="text-gray-600 mt-2">${config.app_title}</p>
+            </div>
+            
+            <div class="space-y-4">
+              <button onclick="navigateTo('student')" class="w-full btn-primary text-white py-4 px-6 rounded-xl font-semibold text-lg transition-all hover:shadow-lg flex items-center justify-center gap-3">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path>
+                </svg>
+                ระบบนักเรียน
+              </button>
+              
+              <button onclick="navigateTo('teacher')" class="w-full bg-white border-2 border-indigo-500 text-indigo-600 py-4 px-6 rounded-xl font-semibold text-lg transition-all hover:bg-indigo-50 flex items-center justify-center gap-3">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"></path>
+                </svg>
+                ระบบครู
+              </button>
+              
+              <button onclick="navigateTo('admin')" class="w-full bg-gray-800 text-white py-4 px-6 rounded-xl font-semibold text-lg transition-all hover:bg-gray-700 flex items-center justify-center gap-3">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path>
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                </svg>
+                ระบบหลังบ้าน
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // ============ Student System ============
+    function renderStudentSystem(settings) {
+      if (!currentUser) {
+        return renderStudentLogin(settings);
+      }
+      return renderStudentDashboard(settings);
+    }
+
+    function renderStudentLogin(settings) {
+      return `
+        <div class="min-h-full gradient-bg flex items-center justify-center p-4">
+          <div class="glass rounded-3xl card-shadow p-8 max-w-md w-full animate-fade-in">
+            <button onclick="navigateTo('home')" class="mb-6 text-gray-600 hover:text-gray-800 flex items-center gap-2">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+              </svg>
+              กลับหน้าหลัก
+            </button>
+            
+            <div class="text-center mb-8">
+              <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center">
+                <svg class="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path>
+                </svg>
+              </div>
+              <h2 class="text-2xl font-bold text-gray-800">ระบบนักเรีย���</h2>
+              <p class="text-gray-600 mt-2">กรอกรหัสนักเรียนเพื่อเข้าสู่ระบบ</p>
+            </div>
+            
+            <form onsubmit="handleStudentLogin(event)" class="space-y-4">
+              <div>
+                <label class="block text-sm font-medium text-gray-700 mb-2">รหัสนักเรียน</label>
+                <input type="text" id="studentIdInput" required class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all" placeholder="กรอกรหัสนักเรียน">
+              </div>
+              <button type="submit" class="w-full btn-primary text-white py-3 px-6 rounded-xl font-semibold transition-all hover:shadow-lg ${isLoading ? 'opacity-50' : ''}" ${isLoading ? 'disabled' : ''}>
+                ${isLoading ? 'กำลังโหลด...' : 'เข้าสู่ระบบ'}
+              </button>
+            </form>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderStudentDashboard(settings) {
+      const student = currentUser;
+      const attendance = getAttendance().filter(a => a.student_id === student.student_id);
+      const subjects = getSubjects();
+      
+      return `
+        <div class="min-h-full bg-gray-100">
+          <!-- Header -->
+          <div class="gradient-bg text-white p-6">
+            <div class="max-w-lg mx-auto">
+              <div class="flex justify-between items-center mb-4">
+                <button onclick="logout()" class="text-white/80 hover:text-white flex items-center gap-2">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                  </svg>
+                  ออกจากระบบ
+                </button>
+              </div>
+              <h1 class="text-2xl font-bold">สวัสดี, ${student.name}</h1>
+              <p class="text-white/80">รหัส: ${student.student_id} | ${student.class_name}</p>
+            </div>
+          </div>
+          
+          <!-- Tabs -->
+          <div class="bg-white border-b sticky top-0 z-10">
+            <div class="max-w-lg mx-auto flex">
+              <button onclick="setSubView('card')" class="flex-1 py-4 text-center font-medium ${currentSubView === 'card' || !currentSubView ? 'tab-active' : 'text-gray-500'}">
+                บัตรนักเรียน
+              </button>
+              <button onclick="setSubView('history')" class="flex-1 py-4 text-center font-medium ${currentSubView === 'history' ? 'tab-active' : 'text-gray-500'}">
+                ประวัติเช็คชื่อ
+              </button>
+            </div>
+          </div>
+          
+          <div class="max-w-lg mx-auto p-4">
+            ${currentSubView === 'history' ? renderAttendanceHistory(attendance, subjects) : renderStudentCard(student, settings)}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderStudentCard(student, settings) {
+      return `
+        <div class="animate-fade-in">
+          <div class="student-card rounded-2xl p-6 text-white card-shadow">
+            <div class="flex justify-between items-start mb-6">
+              <div>
+                <p class="text-white/70 text-sm">บัตรประจำตัวนักเรียน</p>
+                <h3 class="text-xl font-bold mt-1">${settings.school_name}</h3>
+              </div>
+              ${settings.school_logo ? 
+                `<img src="${settings.school_logo}" alt="Logo" class="w-12 h-12 rounded-full object-cover border-2 border-white/30" onerror="this.style.display='none'">` :
+                `<div class="w-12 h-12 rounded-full bg-white/20 flex items-center justify-center">
+                  <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path>
+                  </svg>
+                </div>`
+              }
+            </div>
+            
+            <div class="flex gap-4 items-end">
+              <div class="flex-1">
+                <p class="text-white/70 text-sm">ชื่อ-���ามสกุล</p>
+                <p class="text-xl font-semibold">${student.name}</p>
+                <div class="mt-4 grid grid-cols-2 gap-4">
+                  <div>
+                    <p class="text-white/70 text-xs">รหัสนักเรียน</p>
+                    <p class="font-medium">${student.student_id}</p>
+                  </div>
+                  <div>
+                    <p class="text-white/70 text-xs">ชั้นเรียน</p>
+                    <p class="font-medium">${student.class_name}</p>
+                  </div>
+                </div>
+              </div>
+              <div id="studentQRCode" class="bg-white p-2 rounded-lg"></div>
+            </div>
+          </div>
+          
+          <p class="text-center text-gray-500 text-sm mt-4">ใช้ QR Code นี้เพื่อเช็คชื่อเข้า��รียน</p>
+        </div>
+      `;
+    }
+
+    function renderAttendanceHistory(attendance, subjects) {
+      if (attendance.length === 0) {
+        return `
+          <div class="text-center py-12 animate-fade-in">
+            <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-gray-200 flex items-center justify-center">
+              <svg class="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path>
+              </svg>
+            </div>
+            <p class="text-gray-500">ยังไม่มีประวัติการเช็คชื่อ</p>
+          </div>
+        `;
+      }
+
+      const sortedAttendance = [...attendance].sort((a, b) => new Date(b.date) - new Date(a.date));
+      
+      return `
+        <div class="space-y-3 animate-fade-in">
+          ${sortedAttendance.map(a => {
+            const subject = subjects.find(s => s.id === a.subject_id);
+            return `
+              <div class="bg-white rounded-xl p-4 card-shadow">
+                <div class="flex justify-between items-start">
+                  <div>
+                    <p class="font-semibold text-gray-800">${subject ? subject.subject_name : 'ไม่ระบุวิชา'}</p>
+                    <p class="text-sm text-gray-500">${formatDate(a.date)} • ${a.time}</p>
+                  </div>
+                  <span class="px-3 py-1 rounded-full text-white text-sm font-medium ${getStatusClass(a.status)}">
+                    ${getStatusText(a.status)}
+                  </span>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    // ============ Teacher System ============
+    function renderTeacherSystem(settings) {
+      if (!currentUser) {
+        return renderTeacherLogin(settings);
+      }
+      return renderTeacherDashboard(settings);
+    }
+
+    function renderTeacherLogin(settings) {
+      return `
+        <div class="min-h-full gradient-bg flex items-center justify-center p-4">
+          <div class="glass rounded-3xl card-shadow p-8 max-w-md w-full animate-fade-in">
+            <button onclick="navigateTo('home')" class="mb-6 text-gray-600 hover:text-gray-800 flex items-center gap-2">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+              </svg>
+              กลับหน้าหลัก
+            </button>
+            
+            <div class="text-center mb-8">
+              <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center">
+                <svg class="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"></path>
+                </svg>
+              </div>
+              <h2 class="text-2xl font-bold text-gray-800">ระบบครู</h2>
+              <p class="text-gray-600 mt-2">เข้าสู่ระบบด้วยบัญชีที่ได้รับอนุมัติ</p>
+            </div>
+            
+            <form onsubmit="handleTeacherLogin(event)" class="space-y-4">
+              <div>
+                <label class="block text-sm font-medium text-gray-700 mb-2">ชื่อผู้ใช้</label>
+                <input type="text" id="teacherUsername" required class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all" placeholder="กรอกชื่อผู้ใช้">
+              </div>
+              <div>
+                <label class="block text-sm font-medium text-gray-700 mb-2">รหัสผ่าน</label>
+                <input type="password" id="teacherPassword" required class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all" placeholder="กรอกรหัสผ่าน">
+              </div>
+              <div id="teacherLoginError" class="hidden text-red-500 text-sm text-center"></div>
+              <button type="submit" class="w-full btn-primary text-white py-3 px-6 rounded-xl font-semibold transition-all hover:shadow-lg ${isLoading ? 'opacity-50' : ''}" ${isLoading ? 'disabled' : ''}>
+                ${isLoading ? 'กำลังโหลด...' : 'เข้าสู่ระบบ'}
+              </button>
+            </form>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderTeacherDashboard(settings) {
+      const teacher = currentUser;
+      const subjects = getSubjects().filter(s => s.teacher_id === teacher.id);
+      
+      if (selectedSubject) {
+        return renderTeacherScanner(settings, selectedSubject);
+      }
+      
+      return `
+        <div class="min-h-full bg-gray-100">
+          <div class="gradient-bg text-white p-6">
+            <div class="max-w-lg mx-auto">
+              <div class="flex justify-between items-center mb-4">
+                <button onclick="logout()" class="text-white/80 hover:text-white flex items-center gap-2">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                  </svg>
+                  ออกจากระบบ
+                </button>
+              </div>
+              <h1 class="text-2xl font-bold">สวัสดี, ${teacher.teacher_name}</h1>
+              <p class="text-white/80">เลือกรายวิชาเพื่อเช็คชื่อ</p>
+            </div>
+          </div>
+          
+          <div class="max-w-lg mx-auto p-4">
+            ${subjects.length === 0 ? `
+              <div class="text-center py-12">
+                <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-gray-200 flex items-center justify-center">
+                  <svg class="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path>
+                  </svg>
+                </div>
+                <p class="text-gray-500">ยังไม่มีรายวิชาที่รับผิดชอบ</p>
+                <p class="text-gray-400 text-sm mt-2">กรุณาติดต่อผู้ดูแลระบบ</p>
+              </div>
+            ` : `
+              <div class="space-y-3 animate-fade-in">
+                ${subjects.map(s => `
+                  <button onclick="selectSubject('${s.id}')" class="w-full bg-white rounded-xl p-4 card-shadow text-left hover:shadow-lg transition-all">
+                    <div class="flex items-center gap-4">
+                      <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center">
+                        <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path>
+                        </svg>
+                      </div>
+                      <div class="flex-1">
+                        <p class="font-semibold text-gray-800">${s.subject_name}</p>
+                        <p class="text-sm text-gray-500">รหัสวิชา: ${s.id}</p>
+                      </div>
+                      <svg class="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+                      </svg>
+                    </div>
+                  </button>
+                `).join('')}
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderTeacherScanner(settings, subject) {
+      const todayAttendance = getAttendance().filter(a => 
+        a.subject_id === subject.id && 
+        a.date === new Date().toISOString().split('T')[0]
+      );
+      const students = getStudents();
+      
+      return `
+        <div class="min-h-full bg-gray-100">
+          <div class="gradient-bg text-white p-6">
+            <div class="max-w-lg mx-auto">
+              <button onclick="deselectSubject()" class="mb-4 text-white/80 hover:text-white flex items-center gap-2">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                </svg>
+                กลับ
+              </button>
+              <h1 class="text-2xl font-bold">${subject.subject_name}</h1>
+              <p class="text-white/80">${formatDate(new Date())}</p>
+            </div>
+          </div>
+          
+          <!-- Tabs -->
+          <div class="bg-white border-b sticky top-0 z-10">
+            <div class="max-w-lg mx-auto flex">
+              <button onclick="setSubView('scan')" class="flex-1 py-4 text-center font-medium ${currentSubView === 'scan' || !currentSubView ? 'tab-active' : 'text-gray-500'}">
+                สแกน QR
+              </button>
+              <button onclick="setSubView('manual')" class="flex-1 py-4 text-center font-medium ${currentSubView === 'manual' ? 'tab-active' : 'text-gray-500'}">
+                เช็คชื่อเอง
+              </button>
+              <button onclick="setSubView('today')" class="flex-1 py-4 text-center font-medium ${currentSubView === 'today' ? 'tab-active' : 'text-gray-500'}">
+                ��ันนี้ (${todayAttendance.length})
+              </button>
+            </div>
+          </div>
+          
+          <div class="max-w-lg mx-auto p-4">
+            ${currentSubView === 'manual' ? renderManualAttendance(students, subject, todayAttendance) : 
+              currentSubView === 'today' ? renderTodayAttendance(todayAttendance, students) : 
+              renderQRScanner(subject)}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderQRScanner(subject) {
+      return `
+        <div class="animate-fade-in">
+          <div class="bg-white rounded-2xl card-shadow overflow-hidden">
+            <div id="qr-reader" class="w-full"></div>
+          </div>
+          
+          <div id="scanResult" class="mt-4"></div>
+          
+          <p class="text-center text-gray-500 text-sm mt-4">ให้นักเรียนแสดง QR Code จากบัตรนักเรียน</p>
+        </div>
+      `;
+    }
+
+    function renderManualAttendance(students, subject, todayAttendance) {
+      const checkedIds = todayAttendance.map(a => a.student_id);
+      const uncheckedStudents = students.filter(s => !checkedIds.includes(s.student_id));
+      
+      if (uncheckedStudents.length === 0) {
+        return `
+          <div class="text-center py-12 animate-fade-in">
+            <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-green-100 flex items-center justify-center">
+              <svg class="w-8 h-8 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+              </svg>
+            </div>
+            <p class="text-gray-700 font-medium">เช็คชื่อครบทุกคนแล้ว!</p>
+          </div>
+        `;
+      }
+      
+      return `
+        <div class="space-y-3 animate-fade-in">
+          <p class="text-gray-600 text-sm">นักเรี���นที่ยังไม่ได้เช็คชื่อ (${uncheckedStudents.length} คน)</p>
+          ${uncheckedStudents.map(s => `
+            <div class="bg-white rounded-xl p-4 card-shadow">
+              <div class="flex items-center justify-between mb-3">
+                <div>
+                  <p class="font-semibold text-gray-800">${s.name}</p>
+                  <p class="text-sm text-gray-500">${s.student_id} • ${s.class_name}</p>
+                </div>
+              </div>
+              <div class="flex gap-2">
+                <button onclick="markAttendance('${s.student_id}', '${subject.id}', 'present')" class="flex-1 py-2 px-3 rounded-lg text-white text-sm font-medium status-present hover:opacity-90 transition-all">
+                  มา
+                </button>
+                <button onclick="markAttendance('${s.student_id}', '${subject.id}', 'late')" class="flex-1 py-2 px-3 rounded-lg text-white text-sm font-medium status-late hover:opacity-90 transition-all">
+                  สาย
+                </button>
+                <button onclick="markAttendance('${s.student_id}', '${subject.id}', 'absent')" class="flex-1 py-2 px-3 rounded-lg text-white text-sm font-medium status-absent hover:opacity-90 transition-all">
+                  ขาด
+                </button>
+                <button onclick="markAttendance('${s.student_id}', '${subject.id}', 'sick')" class="flex-1 py-2 px-3 rounded-lg text-white text-sm font-medium status-sick hover:opacity-90 transition-all">
+                  ป่วย
+                </button>
+                <button onclick="markAttendance('${s.student_id}', '${subject.id}', 'leave')" class="flex-1 py-2 px-3 rounded-lg text-white text-sm font-medium status-leave hover:opacity-90 transition-all">
+                  กิจ
+                </button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    function renderTodayAttendance(todayAttendance, students) {
+      if (todayAttendance.length === 0) {
+        return `
+          <div class="text-center py-12 animate-fade-in">
+            <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-gray-200 flex items-center justify-center">
+              <svg class="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path>
+              </svg>
+            </div>
+            <p class="text-gray-500">ยังไม่มีการเช็คชื่อวันนี้</p>
+          </div>
+        `;
+      }
+      
+      return `
+        <div class="space-y-3 animate-fade-in">
+          ${todayAttendance.map(a => {
+            const student = students.find(s => s.student_id === a.student_id);
+            return `
+              <div class="bg-white rounded-xl p-4 card-shadow">
+                <div class="flex justify-between items-center">
+                  <div>
+                    <p class="font-semibold text-gray-800">${student ? student.name : 'ไม่พบข้อมูล'}</p>
+                    <p class="text-sm text-gray-500">${a.student_id} • ${a.time}</p>
+                  </div>
+                  <span class="px-3 py-1 rounded-full text-white text-sm font-medium ${getStatusClass(a.status)}">
+                    ${getStatusText(a.status)}
+                  </span>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    // ============ Admin System ============
+    function renderAdminSystem(settings) {
+      if (!currentUser || currentUser.role !== 'admin') {
+        return renderAdminLogin(settings);
+      }
+      return renderAdminDashboard(settings);
+    }
+
+    function renderAdminLogin(settings) {
+      return `
+        <div class="min-h-full gradient-bg flex items-center justify-center p-4">
+          <div class="glass rounded-3xl card-shadow p-8 max-w-md w-full animate-fade-in">
+            <button onclick="navigateTo('home')" class="mb-6 text-gray-600 hover:text-gray-800 flex items-center gap-2">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+              </svg>
+              กลับหน้าหลัก
+            </button>
+            
+            <div class="text-center mb-8">
+              <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-gray-800 flex items-center justify-center">
+                <svg class="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path>
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                </svg>
+              </div>
+              <h2 class="text-2xl font-bold text-gray-800">ระบบหลังบ้าน</h2>
+              <p class="text-gray-600 mt-2">เข้าสู่ระบบด้วยบัญชีผู้ดูแล</p>
+            </div>
+            
+            <form onsubmit="handleAdminLogin(event)" class="space-y-4">
+              <div>
+                <label class="block text-sm font-medium text-gray-700 mb-2">ชื่อผู้ใช้</label>
+                <input type="text" id="adminUsername" required class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-gray-500 focus:border-transparent transition-all" placeholder="กรอกชื่อผู้ใช้">
+              </div>
+              <div>
+                <label class="block text-sm font-medium text-gray-700 mb-2">รหัสผ่าน</label>
+                <input type="password" id="adminPassword" required class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-gray-500 focus:border-transparent transition-all" placeholder="กรอกรหัสผ่าน">
+              </div>
+              <div id="adminLoginError" class="hidden text-red-500 text-sm text-center"></div>
+              <button type="submit" class="w-full bg-gray-800 text-white py-3 px-6 rounded-xl font-semibold transition-all hover:bg-gray-700 ${isLoading ? 'opacity-50' : ''}" ${isLoading ? 'disabled' : ''}>
+                ${isLoading ? 'กำลังโหลด...' : 'เข้าสู่ระบบ'}
+              </button>
+            </form>
+            
+            <p class="text-center text-gray-400 text-sm mt-6">ค่าเริ่มต้น: admin / 1669</p>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderAdminDashboard(settings) {
+      const students = getStudents();
+      const teachers = getTeachers();
+      const subjects = getSubjects();
+      
+      return `
+        <div class="min-h-full bg-gray-100">
+          <div class="bg-gray-800 text-white p-6">
+            <div class="max-w-4xl mx-auto">
+              <div class="flex justify-between items-center">
+                <div>
+                  <h1 class="text-2xl font-bold">ระบบหลังบ้าน</h1>
+                  <p class="text-gray-400">${settings.school_name}</p>
+                </div>
+                <button onclick="logout()" class="text-gray-400 hover:text-white flex items-center gap-2">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path>
+                  </svg>
+                  ออกจากระบบ
+                </button>
+              </div>
+            </div>
+          </div>
+          
+          <!-- Stats -->
+          <div class="max-w-4xl mx-auto px-4 -mt-4">
+            <div class="grid grid-cols-3 gap-4">
+              <div class="bg-white rounded-xl p-4 card-shadow text-center">
+                <p class="text-3xl font-bold text-indigo-600">${students.length}</p>
+                <p class="text-gray-500 text-sm">นักเรียน</p>
+              </div>
+              <div class="bg-white rounded-xl p-4 card-shadow text-center">
+                <p class="text-3xl font-bold text-purple-600">${teachers.length}</p>
+                <p class="text-gray-500 text-sm">ครู</p>
+              </div>
+              <div class="bg-white rounded-xl p-4 card-shadow text-center">
+                <p class="text-3xl font-bold text-green-600">${subjects.length}</p>
+                <p class="text-gray-500 text-sm">รายวิชา</p>
+              </div>
+            </div>
+          </div>
+          
+          <!-- Tabs -->
+          <div class="bg-white border-b mt-6 sticky top-0 z-10">
+            <div class="max-w-4xl mx-auto flex overflow-x-auto">
+              <button onclick="setSubView('settings')" class="flex-shrink-0 py-4 px-6 text-center font-medium ${currentSubView === 'settings' || !currentSubView ? 'tab-active' : 'text-gray-500'}">
+                ตั้งค่าโรงเรียน
+              </button>
+              <button onclick="setSubView('students')" class="flex-shrink-0 py-4 px-6 text-center font-medium ${currentSubView === 'students' ? 'tab-active' : 'text-gray-500'}">
+                นักเรียน
+              </button>
+              <button onclick="setSubView('teachers')" class="flex-shrink-0 py-4 px-6 text-center font-medium ${currentSubView === 'teachers' ? 'tab-active' : 'text-gray-500'}">
+                ครู
+              </button>
+              <button onclick="setSubView('subjects')" class="flex-shrink-0 py-4 px-6 text-center font-medium ${currentSubView === 'subjects' ? 'tab-active' : 'text-gray-500'}">
+                รายวิชา
+              </button>
+            </div>
+          </div>
+          
+          <div class="max-w-4xl mx-auto p-4">
+            ${currentSubView === 'students' ? renderAdminStudents(students) :
+              currentSubView === 'teachers' ? renderAdminTeachers(teachers, subjects) :
+              currentSubView === 'subjects' ? renderAdminSubjects(subjects, teachers) :
+              renderAdminSettings(settings)}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderAdminSettings(settings) {
+      return `
+        <div class="animate-fade-in space-y-6">
+          <div class="bg-white rounded-2xl p-6 card-shadow">
+            <h3 class="text-lg font-semibold text-gray-800 mb-4">ตั้งค่าโรงเรียน</h3>
+            <form onsubmit="updateSchoolSettings(event)" class="space-y-4">
+              <div>
+                <label class="block text-sm font-medium text-gray-700 mb-2">ชื่อโรงเรียน</label>
+                <input type="text" id="schoolName" value="${settings.school_name}" class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all">
+              </div>
+              <div>
+                <label class="block text-sm font-medium text-gray-700 mb-2">URL โลโก้ (ไม่บังคับ)</label>
+                <input type="url" id="schoolLogo" value="${settings.school_logo || ''}" class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all" placeholder="https://example.com/logo.png">
+              </div>
+              <button type="submit" class="w-full btn-primary text-white py-3 px-6 rounded-xl font-semibold transition-all hover:shadow-lg">
+                บันทึกการตั้งค่า
+              </button>
+            </form>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderAdminStudents(students) {
+      return `
+        <div class="animate-fade-in space-y-6">
+          <!-- Add Form -->
+          <div class="bg-white rounded-2xl p-6 card-shadow">
+            <h3 class="text-lg font-semibold text-gray-800 mb-4">เพิ่���นักเรียนใหม่</h3>
+            <form onsubmit="addStudent(event)" class="space-y-4">
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 mb-2">รหัสนักเรียน</label>
+                  <input type="text" id="newStudentId" required class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all" placeholder="เช่น 65001">
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 mb-2">ชื่อ-นามสกุล</label>
+                  <input type="text" id="newStudentName" required class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all" placeholder="ชื่อ นามสกุล">
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 mb-2">ชั้นเรียน</label>
+                  <input type="text" id="newStudentClass" required class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all" placeholder="เช่น ม.6/1">
+                </div>
+              </div>
+              <button type="submit" class="w-full btn-primary text-white py-3 px-6 rounded-xl font-semibold transition-all hover:shadow-lg">
+                เพิ่มนักเรียน
+              </button>
+            </form>
+          </div>
+          
+          <!-- List -->
+          <div class="bg-white rounded-2xl p-6 card-shadow">
+            <h3 class="text-lg font-semibold text-gray-800 mb-4">รายชื่อนักเรียน (${students.length})</h3>
+            ${students.length === 0 ? `
+              <p class="text-gray-500 text-center py-8">ยังไม่มีนักเรียนในระบบ</p>
+            ` : `
+              <div class="space-y-3 max-h-96 overflow-y-auto">
+                ${students.map(s => `
+                  <div class="flex items-center justify-between p-4 bg-gray-50 rounded-xl">
+                    <div class="flex items-center gap-4">
+                      <div class="w-10 h-10 rounded-full bg-indigo-100 flex items-center justify-center">
+                        <span class="text-indigo-600 font-semibold">${s.name.charAt(0)}</span>
+                      </div>
+                      <div>
+                        <p class="font-medium text-gray-800">${s.name}</p>
+                        <p class="text-sm text-gray-500">${s.student_id} • ${s.class_name}</p>
+                      </div>
+                    </div>
+                    <div class="flex gap-2">
+                      <button onclick="viewStudentCard('${s.student_id}')" class="p-2 text-indigo-600 hover:bg-indigo-100 rounded-lg transition-all" title="ดูบัตรนักเรียน">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V8a2 2 0 00-2-2h-5m-4 0V5a2 2 0 114 0v1m-4 0a2 2 0 104 0m-5 8a2 2 0 100-4 2 2 0 000 4zm0 0c1.306 0 2.417.835 2.83 2M9 14a3.001 3.001 0 00-2.83 2M15 11h3m-3 4h2"></path>
+                        </svg>
+                      </button>
+                      <button onclick="deleteStudent('${s.__backendId}')" class="p-2 text-red-600 hover:bg-red-100 rounded-lg transition-all" title="ลบ">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderAdminTeachers(teachers, subjects) {
+      return `
+        <div class="animate-fade-in space-y-6">
+          <!-- Add Form -->
+          <div class="bg-white rounded-2xl p-6 card-shadow">
+            <h3 class="text-lg font-semibold text-gray-800 mb-4">สมัครครูใหม่</h3>
+            <form onsubmit="addTeacher(event)" class="space-y-4">
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 mb-2">ชื่อ-นามสกุล</label>
+                  <input type="text" id="newTeacherName" required class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all" placeholder="ชื่อ นามสกุล">
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 mb-2">ชื่อผู้ใช้</label>
+                  <input type="text" id="newTeacherUsername" required class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all" placeholder="username">
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 mb-2">รหัสผ่าน</label>
+                  <input type="password" id="newTeacherPassword" required class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all" placeholder="รหัสผ่าน">
+                </div>
+              </div>
+              <button type="submit" class="w-full btn-primary text-white py-3 px-6 rounded-xl font-semibold transition-all hover:shadow-lg">
+                สมัครครู
+              </button>
+            </form>
+          </div>
+          
+          <!-- List -->
+          <div class="bg-white rounded-2xl p-6 card-shadow">
+            <h3 class="text-lg font-semibold text-gray-800 mb-4">รายชื่อครู (${teachers.length})</h3>
+            ${teachers.length === 0 ? `
+              <p class="text-gray-500 text-center py-8">ยังไม่มีครูในระบบ</p>
+            ` : `
+              <div class="space-y-3 max-h-96 overflow-y-auto">
+                ${teachers.map(t => {
+                  const teacherSubjects = subjects.filter(s => s.teacher_id === t.id);
+                  return `
+                    <div class="p-4 bg-gray-50 rounded-xl">
+                      <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-4">
+                          <div class="w-10 h-10 rounded-full bg-purple-100 flex items-center justify-center">
+                            <span class="text-purple-600 font-semibold">${t.teacher_name.charAt(0)}</span>
+                          </div>
+                          <div>
+                            <p class="font-medium text-gray-800">${t.teacher_name}</p>
+                            <p class="text-sm text-gray-500">@${t.username} • ${t.approved ? '✓ อนุมัติแล้ว' : '⏳ รอการอนุมัติ'}</p>
+                          </div>
+                        </div>
+                        <div class="flex gap-2">
+                          ${!t.approved ? `
+                            <button onclick="approveTeacher('${t.__backendId}')" class="p-2 text-green-600 hover:bg-green-100 rounded-lg transition-all" title="อนุมัติ">
+                              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+                              </svg>
+                            </button>
+                          ` : ''}
+                          <button onclick="deleteTeacher('${t.__backendId}')" class="p-2 text-red-600 hover:bg-red-100 rounded-lg transition-all" title="ลบ">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
+                            </svg>
+                          </button>
+                        </div>
+                      </div>
+                      ${teacherSubjects.length > 0 ? `
+                        <div class="mt-3 flex flex-wrap gap-2">
+                          ${teacherSubjects.map(s => `
+                            <span class="px-3 py-1 bg-indigo-100 text-indigo-700 rounded-full text-sm">${s.subject_name}</span>
+                          `).join('')}
+                        </div>
+                      ` : ''}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderAdminSubjects(subjects, teachers) {
+      const approvedTeachers = teachers.filter(t => t.approved);
+      
+      return `
+        <div class="animate-fade-in space-y-6">
+          <!-- Add Form -->
+          <div class="bg-white rounded-2xl p-6 card-shadow">
+            <h3 class="text-lg font-semibold text-gray-800 mb-4">เพิ่มรายวิชาใหม่</h3>
+            <form onsubmit="addSubject(event)" class="space-y-4">
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 mb-2">รหัสวิชา</label>
+                  <input type="text" id="newSubjectId" required class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all" placeholder="เ���่น MATH101">
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 mb-2">ชื่อวิชา</label>
+                  <input type="text" id="newSubjectName" required class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all" placeholder="เช่น คณิตศาสตร์พื้นฐาน">
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 mb-2">ครูผู้สอน</label>
+                  <select id="newSubjectTeacher" required class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all">
+                    <option value="">-- เลือกครู --</option>
+                    ${approvedTeachers.map(t => `<option value="${t.id}">${t.teacher_name}</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+              <button type="submit" class="w-full btn-primary text-white py-3 px-6 rounded-xl font-semibold transition-all hover:shadow-lg" ${approvedTeachers.length === 0 ? 'disabled' : ''}>
+                ${approvedTeachers.length === 0 ? 'กรุณาเพิ่มครูก่อน' : 'เพิ่มรายวิชา'}
+              </button>
+            </form>
+          </div>
+          
+          <!-- List -->
+          <div class="bg-white rounded-2xl p-6 card-shadow">
+            <h3 class="text-lg font-semibold text-gray-800 mb-4">รายวิชาทั้งหมด (${subjects.length})</h3>
+            ${subjects.length === 0 ? `
+              <p class="text-gray-500 text-center py-8">ยังไม่มีรายวิชาในระบบ</p>
+            ` : `
+              <div class="space-y-3 max-h-96 overflow-y-auto">
+                ${subjects.map(s => {
+                  const teacher = teachers.find(t => t.id === s.teacher_id);
+                  return `
+                    <div class="flex items-center justify-between p-4 bg-gray-50 rounded-xl">
+                      <div class="flex items-center gap-4">
+                        <div class="w-10 h-10 rounded-xl bg-green-100 flex items-center justify-center">
+                          <svg class="w-5 h-5 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path>
+                          </svg>
+                        </div>
+                        <div>
+                          <p class="font-medium text-gray-800">${s.subject_name}</p>
+                          <p class="text-sm text-gray-500">${s.id} • ${teacher ? teacher.teacher_name : 'ไม่ระบุครู'}</p>
+                        </div>
+                      </div>
+                      <button onclick="deleteSubject('${s.__backendId}')" class="p-2 text-red-600 hover:bg-red-100 rounded-lg transition-all" title="��บ">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
+                        </svg>
+                      </button>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    // ============ Event Handlers ============
+    function navigateTo(view) {
+      currentView = view;
+      currentUser = null;
+      currentSubView = null;
+      selectedSubject = null;
+      stopQRScanner();
+      render();
+    }
+
+    function logout() {
+      currentUser = null;
+      currentSubView = null;
+      selectedSubject = null;
+      stopQRScanner();
+      render();
+    }
+
+    function setSubView(view) {
+      currentSubView = view;
+      stopQRScanner();
+      render();
+      
+      if (view === 'scan' && selectedSubject) {
+        setTimeout(() => startQRScanner(), 100);
+      }
+    }
+
+    function selectSubject(subjectId) {
+      const subject = getSubjects().find(s => s.id === subjectId);
+      if (subject) {
+        selectedSubject = subject;
+        currentSubView = 'scan';
+        render();
+        setTimeout(() => startQRScanner(), 100);
+      }
+    }
+
+    function deselectSubject() {
+      selectedSubject = null;
+      currentSubView = null;
+      stopQRScanner();
+      render();
+    }
+
+    async function handleStudentLogin(e) {
+      e.preventDefault();
+      const studentId = document.getElementById('studentIdInput').value.trim();
+      const student = getStudents().find(s => s.student_id === studentId);
+      
+      if (student) {
+        currentUser = student;
+        currentSubView = 'card';
+        render();
+        setTimeout(() => generateStudentQR(student), 100);
+      } else {
+        showToast('ไม่พบรหัสนักเรียนนี้ในระบบ', 'error');
+      }
+    }
+
+    async function handleTeacherLogin(e) {
+      e.preventDefault();
+      const username = document.getElementById('teacherUsername').value.trim();
+      const password = document.getElementById('teacherPassword').value;
+      
+      const teacher = getTeachers().find(t => t.username === username && t.password === password);
+      
+      if (!teacher) {
+        showToast('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้��ง', 'error');
+        return;
+      }
+      
+      if (!teacher.approved) {
+        showToast('บัญชีของคุณยังไม่ได้รับการอนุมัติ', 'error');
+        return;
+      }
+      
+      currentUser = teacher;
+      currentSubView = null;
+      render();
+    }
+
+    async function handleAdminLogin(e) {
+      e.preventDefault();
+      const username = document.getElementById('adminUsername').value.trim();
+      const password = document.getElementById('adminPassword').value;
+      
+      // Default admin credentials
+      if (username === 'admin' && password === '1669') {
+        currentUser = { role: 'admin' };
+        currentSubView = 'settings';
+        render();
+      } else {
+        showToast('ชื่อผู้ใช้หรือรหัสผ���านไม่ถูกต้อง', 'error');
+      }
+    }
+
+    async function updateSchoolSettings(e) {
+      e.preventDefault();
+      isLoading = true;
+      render();
+      
+      const schoolName = document.getElementById('schoolName').value.trim();
+      const schoolLogo = document.getElementById('schoolLogo').value.trim();
+      
+      const existingSettings = allData.find(d => d.type === 'settings');
+      
+      if (existingSettings) {
+        const result = await window.dataSdk.update({
+          ...existingSettings,
+          school_name: schoolName,
+          school_logo: schoolLogo
+        });
+        if (!result.isOk) {
+          showToast('เกิดข้อผิดพลาดในการบันทึก', 'error');
+        } else {
+          showToast('บันทึกการตั้งค่าสำเร็จ', 'success');
+        }
+      } else {
+        const result = await window.dataSdk.create({
+          type: 'settings',
+          school_name: schoolName,
+          school_logo: schoolLogo
+        });
+        if (!result.isOk) {
+          showToast('เกิดข้อผิดพลาดใน��ารบันทึก', 'error');
+        } else {
+          showToast('บันทึกการตั้งค่าสำเร็จ', 'success');
+        }
+      }
+      
+      isLoading = false;
+    }
+
+    async function addStudent(e) {
+      e.preventDefault();
+      if (allData.length >= 999) {
+        showToast('ไม่สามารถเพิ่มข้อมูลได้ (เกินจำนวนจำกัด 999)', 'error');
+        return;
+      }
+      
+      isLoading = true;
+      
+      const studentId = document.getElementById('newStudentId').value.trim();
+      const name = document.getElementById('newStudentName').value.trim();
+      const className = document.getElementById('newStudentClass').value.trim();
+      
+      // Check duplicate
+      if (getStudents().some(s => s.student_id === studentId)) {
+        showToast('รหัสนักเรียนนี้มีในระบบแล้ว', 'error');
+        isLoading = false;
+        return;
+      }
+      
+      const result = await window.dataSdk.create({
+        type: 'student',
+        id: generateId(),
+        student_id: studentId,
+        name: name,
+        class_name: className,
+        created_at: new Date().toISOString()
+      });
+      
+      if (result.isOk) {
+        document.getElementById('newStudentId').value = '';
+        document.getElementById('newStudentName').value = '';
+        document.getElementById('newStudentClass').value = '';
+        showToast('เพิ่มนักเรียนสำเร็จ', 'success');
+      } else {
+        showToast('เกิดข้อผิดพลาด', 'error');
+      }
+      
+      isLoading = false;
+    }
+
+    async function deleteStudent(backendId) {
+      const student = allData.find(d => d.__backendId === backendId);
+      if (student) {
+        const result = await window.dataSdk.delete(student);
+        if (result.isOk) {
+          showToast('ลบนักเรียนสำเร็จ', 'success');
+        } else {
+          showToast('เกิดข้อผิดพลา���', 'error');
+        }
+      }
+    }
+
+    async function addTeacher(e) {
+      e.preventDefault();
+      if (allData.length >= 999) {
+        showToast('ไม่สามารถเพิ่มข้อมูลได้ (เกินจำนวนจำกัด 999)', 'error');
+        return;
+      }
+      
+      isLoading = true;
+      
+      const name = document.getElementById('newTeacherName').value.trim();
+      const username = document.getElementById('newTeacherUsername').value.trim();
+      const password = document.getElementById('newTeacherPassword').value;
+      
+      // Check duplicate username
+      if (getTeachers().some(t => t.username === username)) {
+        showToast('ชื่อผู้ใช้นี้มีในระบบแล้ว', 'error');
+        isLoading = false;
+        return;
+      }
+      
+      const result = await window.dataSdk.create({
+        type: 'teacher',
+        id: generateId(),
+        teacher_name: name,
+        username: username,
+        password: password,
+        approved: true, // Auto-approve when admin creates
+        created_at: new Date().toISOString()
+      });
+      
+      if (result.isOk) {
+        document.getElementById('newTeacherName').value = '';
+        document.getElementById('newTeacherUsername').value = '';
+        document.getElementById('newTeacherPassword').value = '';
+        showToast('เพิ่มครูสำเร็จ', 'success');
+      } else {
+        showToast('เกิดข้อผิดพลาด', 'error');
+      }
+      
+      isLoading = false;
+    }
+
+    async function approveTeacher(backendId) {
+      const teacher = allData.find(d => d.__backendId === backendId);
+      if (teacher) {
+        const result = await window.dataSdk.update({
+          ...teacher,
+          approved: true
+        });
+        if (result.isOk) {
+          showToast('อนุมัติครูสำเร็จ', 'success');
+        } else {
+          showToast('เ���ิดข้อผิดพลาด', 'error');
+        }
+      }
+    }
+
+    async function deleteTeacher(backendId) {
+      const teacher = allData.find(d => d.__backendId === backendId);
+      if (teacher) {
+        const result = await window.dataSdk.delete(teacher);
+        if (result.isOk) {
+          showToast('ลบครูสำเร็จ', 'success');
+        } else {
+          showToast('เกิดข้อผิดพลาด', 'error');
+        }
+      }
+    }
+
+    async function addSubject(e) {
+      e.preventDefault();
+      if (allData.length >= 999) {
+        showToast('ไม่สามารถเพิ่มข้อมูลได้ (เกินจำนวนจำกัด 999)', 'error');
+        return;
+      }
+      
+      isLoading = true;
+      
+      const subjectId = document.getElementById('newSubjectId').value.trim();
+      const name = document.getElementById('newSubjectName').value.trim();
+      const teacherId = document.getElementById('newSubjectTeacher').value;
+      
+      // Check duplicate
+      if (getSubjects().some(s => s.id === subjectId)) {
+        showToast('รหัสวิชานี้มีในระบบแล้ว', 'error');
+        isLoading = false;
+        return;
+      }
+      
+      const result = await window.dataSdk.create({
+        type: 'subject',
+        id: subjectId,
+        subject_name: name,
+        teacher_id: teacherId,
+        created_at: new Date().toISOString()
+      });
+      
+      if (result.isOk) {
+        document.getElementById('newSubjectId').value = '';
+        document.getElementById('newSubjectName').value = '';
+        document.getElementById('newSubjectTeacher').value = '';
+        showToast('เพิ่มรายวิชาสำเร็จ', 'success');
+      } else {
+        showToast('เกิดข้อผิดพลาด', 'error');
+      }
+      
+      isLoading = false;
+    }
+
+    async function deleteSubject(backendId) {
+      const subject = allData.find(d => d.__backendId === backendId);
+      if (subject) {
+        const result = await window.dataSdk.delete(subject);
+        if (result.isOk) {
+          showToast('ลบรายวิชาสำเร็จ', 'success');
+        } else {
+          showToast('เกิดข้อผิดพลาด', 'error');
+        }
+      }
+    }
+
+    async function markAttendance(studentId, subjectId, status) {
+      if (allData.length >= 999) {
+        showToast('ไม่สามารถเพิ่มข้อมูลได้ (เกินจำนวนจำกัด 999)', 'error');
+        return;
+      }
+      
+      const today = new Date().toISOString().split('T')[0];
+      const existing = getAttendance().find(a => 
+        a.student_id === studentId && 
+        a.subject_id === subjectId && 
+        a.date === today
+      );
+      
+      if (existing) {
+        showToast('นักเรียนคนนี้ถูกเช็คชื่อแล้ววันนี้', 'error');
+        return;
+      }
+      
+      const result = await window.dataSdk.create({
+        type: 'attendance',
+        id: generateId(),
+        student_id: studentId,
+        subject_id: subjectId,
+        status: status,
+        date: today,
+        time: formatTime(new Date()),
+        created_at: new Date().toISOString()
+      });
+      
+      if (result.isOk) {
+        const student = getStudents().find(s => s.student_id === studentId);
+        showToast(`เช็คชื่อ ${student ? student.name : studentId} - ${getStatusText(status)}`, 'success');
+      } else {
+        showToast('เกิดข้อผิดพลาด', 'error');
+      }
+    }
+
+    function viewStudentCard(studentId) {
+      const student = getStudents().find(s => s.student_id === studentId);
+      if (!student) return;
+      
+      const settings = getSchoolSettings();
+      const modal = document.createElement('div');
+      modal.className = 'fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4';
+      modal.id = 'studentCardModal';
+      modal.innerHTML = `
+        <div class="bg-white rounded-2xl p-6 max-w-md w-full animate-fade-in">
+          <div class="flex justify-between items-center mb-4">
+            <h3 class="text-lg font-semibold">บัตรนักเรียน</h3>
+            <button onclick="closeStudentCardModal()" class="p-2 hover:bg-gray-100 rounded-lg">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+              </svg>
+            </button>
+          </div>
+          <div class="student-card rounded-2xl p-6 text-white">
+            <div class="flex justify-between items-start mb-6">
+              <div>
+                <p class="text-white/70 text-sm">บัตรประจำตัวนักเรียน</p>
+                <h3 class="text-lg font-bold mt-1">${settings.school_name}</h3>
+              </div>
+            </div>
+            <div class="flex gap-4 items-end">
+              <div class="flex-1">
+                <p class="text-white/70 text-sm">ชื่อ-นามสกุล</p>
+                <p class="text-lg font-semibold">${student.name}</p>
+                <div class="mt-3 grid grid-cols-2 gap-3">
+                  <div>
+                    <p class="text-white/70 text-xs">รหัสนักเรียน</p>
+                    <p class="font-medium text-sm">${student.student_id}</p>
+                  </div>
+                  <div>
+                    <p class="text-white/70 text-xs">ชั้นเรียน</p>
+                    <p class="font-medium text-sm">${student.class_name}</p>
+                  </div>
+                </div>
+              </div>
+              <div id="modalQRCode" class="bg-white p-2 rounded-lg"></div>
+            </div>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+      
+      setTimeout(() => {
+        const qrContainer = document.getElementById('modalQRCode');
+        if (qrContainer && typeof QRCode !== 'undefined') {
+          QRCode.toCanvas(document.createElement('canvas'), student.student_id, { width: 80 }, (err, canvas) => {
+            if (!err) {
+              qrContainer.appendChild(canvas);
+            }
+          });
+        }
+      }, 100);
+    }
+
+    function closeStudentCardModal() {
+      const modal = document.getElementById('studentCardModal');
+      if (modal) modal.remove();
+    }
+
+    // ============ QR Code Functions ============
+    function generateStudentQR(student) {
+      const qrContainer = document.getElementById('studentQRCode');
+      if (qrContainer && typeof QRCode !== 'undefined') {
+        qrContainer.innerHTML = '';
+        QRCode.toCanvas(document.createElement('canvas'), student.student_id, { width: 100 }, (err, canvas) => {
+          if (!err) {
+            qrContainer.appendChild(canvas);
+          }
+        });
+      }
+    }
+
+    function startQRScanner() {
+      const qrReader = document.getElementById('qr-reader');
+      if (!qrReader || typeof Html5Qrcode === 'undefined') return;
+      
+      if (html5QrCode) {
+        stopQRScanner();
+      }
+      
+      html5QrCode = new Html5Qrcode('qr-reader');
+      
+      html5QrCode.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 250, height: 250 } },
+        (decodedText) => {
+          handleQRScan(decodedText);
+        },
+        (errorMessage) => {}
+      ).catch(err => {
+        console.error('QR Scanner error:', err);
+        const scanResult = document.getElementById('scanResult');
+        if (scanResult) {
+          scanResult.innerHTML = `
+            <div class="bg-yellow-100 text-yellow-800 p-4 rounded-xl text-center">
+              <p>ไม่สามารถเปิดกล้องได้</p>
+              <p class="text-sm mt-2">กรุณาอนุญาตการเข้าถึงกล้อง หรือใช้แท็บ "เช็คชื่อเอง"</p>
+            </div>
+          `;
+        }
+      });
+    }
+
+    function stopQRScanner() {
+      if (html5QrCode) {
+        html5QrCode.stop().catch(err => {});
+        html5QrCode = null;
+      }
+    }
+
+    async function handleQRScan(studentId) {
+      if (!selectedSubject) return;
+      
+      const student = getStudents().find(s => s.student_id === studentId);
+      const scanResult = document.getElementById('scanResult');
+      
+      if (!student) {
+        if (scanResult) {
+          scanResult.innerHTML = `
+            <div class="bg-red-100 text-red-800 p-4 rounded-xl text-center animate-fade-in">
+              <p class="font-semibold">ไม่พบนักเรียนในระบบ</p>
+              <p class="text-sm mt-1">รหัส: ${studentId}</p>
+            </div>
+          `;
+        }
+        return;
+      }
+      
+      const today = new Date().toISOString().split('T')[0];
+      const existing = getAttendance().find(a => 
+        a.student_id === studentId && 
+        a.subject_id === selectedSubject.id && 
+        a.date === today
+      );
+      
+      if (existing) {
+        if (scanResult) {
+          scanResult.innerHTML = `
+            <div class="bg-yellow-100 text-yellow-800 p-4 rounded-xl animate-fade-in">
+              <div class="flex items-center gap-3">
+                <div class="w-12 h-12 rounded-full bg-yellow-200 flex items-center justify-center">
+                  <span class="text-xl font-bold">${student.name.charAt(0)}</span>
+                </div>
+                <div>
+                  <p class="font-semibold">${student.name}</p>
+                  <p class="text-sm">เ��็คชื่อแล้ววันนี้ (${getStatusText(existing.status)})</p>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+        return;
+      }
+      
+      // Show status selection
+      if (scanResult) {
+        scanResult.innerHTML = `
+          <div class="bg-white p-4 rounded-xl card-shadow animate-fade-in">
+            <div class="flex items-center gap-3 mb-4">
+              <div class="w-12 h-12 rounded-full bg-indigo-100 flex items-center justify-center">
+                <span class="text-xl font-bold text-indigo-600">${student.name.charAt(0)}</span>
+              </div>
+              <div>
+                <p class="font-semibold text-gray-800">${student.name}</p>
+                <p class="text-sm text-gray-500">${student.student_id} • ${student.class_name}</p>
+              </div>
+            </div>
+            <p class="text-sm text-gray-600 mb-3">เลือกสถานะ:</p>
+            <div class="grid grid-cols-5 gap-2">
+              <button onclick="markAttendance('${studentId}', '${selectedSubject.id}', 'present')" class="py-3 rounded-lg text-white font-medium status-present hover:opacity-90 transition-all">มา</button>
+              <button onclick="markAttendance('${studentId}', '${selectedSubject.id}', 'late')" class="py-3 rounded-lg text-white font-medium status-late hover:opacity-90 transition-all">สาย</button>
+              <button onclick="markAttendance('${studentId}', '${selectedSubject.id}', 'absent')" class="py-3 rounded-lg text-white font-medium status-absent hover:opacity-90 transition-all">ขาด</button>
+              <button onclick="markAttendance('${studentId}', '${selectedSubject.id}', 'sick')" class="py-3 rounded-lg text-white font-medium status-sick hover:opacity-90 transition-all">ป่วย</button>
+              <button onclick="markAttendance('${studentId}', '${selectedSubject.id}', 'leave')" class="py-3 rounded-lg text-white font-medium status-leave hover:opacity-90 transition-all">กิจ</button>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    // ============ Toast Notification ============
+    function showToast(message, type = 'info') {
+      const existingToast = document.getElementById('toast');
+      if (existingToast) existingToast.remove();
+      
+      const toast = document.createElement('div');
+      toast.id = 'toast';
+      toast.className = `fixed bottom-4 left-1/2 transform -translate-x-1/2 px-6 py-3 rounded-xl text-white font-medium shadow-lg z-50 animate-fade-in ${
+        type === 'success' ? 'bg-green-500' : 
+        type === 'error' ? 'bg-red-500' : 'bg-gray-800'
+      }`;
+      toast.textContent = message;
+      document.body.appendChild(toast);
+      
+      setTimeout(() => toast.remove(), 3000);
+    }
+
+    function attachEventListeners() {
+      // Re-generate QR code for student view
+      if (currentView === 'student' && currentUser && (currentSubView === 'card' || !currentSubView)) {
+        setTimeout(() => generateStudentQR(currentUser), 100);
+      }
+    }
+
+    // ============ Data SDK Handler ============
+    const dataHandler = {
+      onDataChanged(data) {
+        allData = data;
+        render();
+      }
+    };
+
+    // ============ Element SDK ============
+    async function initApp() {
+      // Initialize Element SDK
+      if (window.elementSdk) {
+        window.elementSdk.init({
+          defaultConfig,
+          onConfigChange: async (newConfig) => {
+            config = { ...defaultConfig, ...newConfig };
+            render();
+          },
+          mapToCapabilities: (cfg) => ({
+            recolorables: [],
+            borderables: [],
+            fontEditable: undefined,
+            fontSizeable: undefined
+          }),
+          mapToEditPanelValues: (cfg) => new Map([
+            ['app_title', cfg.app_title || defaultConfig.app_title]
+          ])
+        });
+      }
+      
+      // Initialize Data SDK
+      if (window.dataSdk) {
+        const result = await window.dataSdk.init(dataHandler);
+        if (!result.isOk) {
+          console.error('Failed to initialize data SDK');
+        }
+      }
+      
+      render();
+    }
+
+    initApp();
+  </script>
+ <script>(function(){function c(){var b=a.contentDocument||a.contentWindow.document;if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'9c9aa7ce501b4b82',t:'MTc3MDM4MDk5Mi4wMDAwMDA='};var a=document.createElement('script');a.nonce='';a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>
